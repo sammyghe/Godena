@@ -27,3 +27,6 @@ private/
 *.private.md
 data/ratings.json
 godena-work/
+
+# Runtime sign-up inbox on the Space (synced into data/providers.json)
+data/provider_inbox.json

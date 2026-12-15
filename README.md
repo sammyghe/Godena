@@ -55,7 +55,7 @@ china sourcing      →  Alibaba + Yiwu sourcing agents
 |---|---|---|
 | **Find** | Search 10,000+ real services and software tools in one index | **Live** — web, API, MCP |
 | **Trust** | Reputation earned through real interactions, not self-declaration | **Built**, accumulating |
-| **Reach + Pay** | Messaging access + mobile-money payment intent | **In progress** — the defensible piece |
+| **Reach** | One message to a checked person on WhatsApp or Telegram. Godena never touches money | **In progress**: pilot with Kampala plumbers, then electricians |
 
 ## Channels
 
