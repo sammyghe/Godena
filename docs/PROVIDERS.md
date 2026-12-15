@@ -8,7 +8,8 @@ Godena never touches money. It finds, checks, connects and steps back.
 | Step | Who | How | Result |
 |---|---|---|---|
 | 1. Sign up | Plumber | Bot: send `4` or `join` (WhatsApp or Telegram). Or `POST /api/join` | Pending, with a ref like `G-6E4602`. Kept in the open registry by consent, not shown in search |
-| 2. Check | A checker | Call the number, confirm trade and area. Bot: `OK G-6E4602 note` or `NO G-6E4602 reason` | Verified, shown in search |
+| 2. Check | No staff | Their own number is confirmed (joined from it on WhatsApp, or tapped 'Share my number' on Telegram), and 2 different customers send `VOUCH G-6E4602` | Verified, shown in search |
+| 2b. Hand check (optional) | A checker | Bot: `OK G-6E4602 note` or `NO G-6E4602 reason` | Verified, or rejected |
 | 3. Stay | Plumber | Every 90 days, bot: `STILL G-6E4602` | Stays verified. After 90 days with no reply: stale, hidden |
 | 4. Rate | Customer | After contact, bot: `RATE 1-5` | 3+ ratings since the last check averaging under 2.5: flagged, hidden until a new check |
 | 5. Leave | Plumber | Bot: `STOP G-6E4602` | Removed: phone, name and area blanked. A rejected check also blanks the phone |
@@ -34,5 +35,7 @@ python seeders/sync_providers.py --reject G-6E4602 --by "Kasule" --note "not a p
 
 ## Setup
 
-- `CHECKERS` (Space secret): comma list of checker phones (2567XXXXXXXX) or Telegram chat ids.
-  Until it is set, checks are done by hand with the commands above.
+- No setup needed. Vouches do the checking.
+- `CHECKERS` (optional Space secret): comma list of checker phones (2567XXXXXXXX) or Telegram chat ids.
+  Default is Sammy's business number, so he can pass or reject anyone by hand.
+- Why vouches: the same idea as references on marketplaces. Real customers vouch, ratings catch bad ones later, and a hand check stays possible.

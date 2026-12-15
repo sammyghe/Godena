@@ -5,8 +5,10 @@ Pilot (Dec 2026): Kampala plumbers first, then electricians.
 The loop, in plain words:
   1. SIGN UP   A plumber joins over WhatsApp, Telegram or POST /api/join.
                They land as "pending". Pending people are NOT shown in search.
-  2. CHECK     A person checks them (calls the number, confirms the trade and
-               area). Then they are "verified" and show in search.
+  2. CHECK     No staff needed: their own number is confirmed (they joined from
+               it on WhatsApp, or shared it with the Telegram button) AND two
+               different customers send VOUCH <ref>. Then they are "verified"
+               and show in search. A checker can also pass them by hand (OK <ref>).
   3. STAY      Every 90 days they must confirm they still take jobs
                (reply STILL <ref>). If not, they go "stale" and are hidden.
   4. RATE      After a handoff people rate them. Three or more ratings that
@@ -49,6 +51,7 @@ TRADE_WORDS = {
 CITY = "kampala"
 COUNTRY = "uganda"
 STALE_DAYS = 90
+VOUCHES_NEEDED = 2
 FLAG_MIN_RATINGS = 3
 FLAG_BELOW = 2.5
 
@@ -136,12 +139,13 @@ def new_signup(trade, name, area, phone, source, phone_confirmed=False, now=None
         "check_date": None,
         "last_confirmed": now,
         "flagged_at": None,
+        "vouches": [],
         "note": "",
     }, None
 
 
 def event(kind, ref, by, when=None, note=""):
-    """kind: check_ok | check_no | still | stop. 'by' is a phone or a name."""
+    """kind: check_ok | check_no | still | stop | vouch. 'by' is a phone, a chat tag or a name."""
     when = when or today()
     eid = hashlib.sha1(f"{kind}:{ref}:{by}:{when}".encode()).hexdigest()[:10]
     return {"id": eid, "kind": kind, "ref": ref.upper(), "by": str(by), "date": when, "note": note}
@@ -190,6 +194,14 @@ def merge(ledger, signups=(), events=()):
                       "note": e.get("note") or "did not pass the check"})
         elif k == "still" and r["status"] != "removed" and e["by"] in (r["phone"], r.get("uid_hash")):
             r["last_confirmed"] = max(r.get("last_confirmed") or "", e["date"])
+        elif k == "vouch" and r["status"] not in ("removed", "rejected") \
+                and e["by"] not in (r.get("phone"), r.get("uid_hash")):
+            v = r.setdefault("vouches", [])
+            if e["by"] in [x["by"] for x in v]:
+                continue
+            v.append({"by": e["by"], "date": e["date"]})
+        elif k == "confirm_phone" and e["by"] == r.get("phone"):
+            r["phone_confirmed"] = True
         elif k == "stop" and e["by"] in (r["phone"], r.get("uid_hash")):
             r.update({"status": "removed", "phone": None, "uid_hash": None,
                       "name": "", "area": "", "note": "removed at their request"})
@@ -228,6 +240,10 @@ def apply_checks(ledger, ratings=None, now=None):
             continue
         if r.get("flagged_at"):
             r["flagged_at"] = None
+        v = r.get("vouches") or []
+        if not r.get("checked_by") and r.get("phone_confirmed") and len(v) >= VOUCHES_NEEDED:
+            r["checked_by"] = f"{len(v)} customer vouches"
+            r["check_date"] = sorted(x["date"] for x in v)[VOUCHES_NEEDED - 1]
         if not r.get("checked_by"):
             r["status"] = "pending"
             continue

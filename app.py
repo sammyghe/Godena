@@ -1168,7 +1168,9 @@ _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PROVIDERS_PATH = os.path.join(_APP_DIR, "data", "providers.json")
 INBOX_PATH     = os.path.join(_APP_DIR, "data", "provider_inbox.json")
 # Phones or Telegram chat ids of people allowed to check providers (Space secret).
-CHECKERS = {c.strip() for c in os.environ.get("CHECKERS", "").split(",") if c.strip()}
+# Default: Sammy's business number, so he can pass anyone by hand if he wants.
+CHECKERS = {c.strip() for c in os.environ.get("CHECKERS", "256751595924").split(",") if c.strip()}
+SHARE_CONTACT = "\u2063SHARE_CONTACT\u2063"   # tg_send turns this into a 'share my number' button
 
 LEDGER = PV.empty_ledger()
 PROVIDER_AGENTS = []
@@ -1257,6 +1259,14 @@ def save_signup(rec):
     """Keep a new sign-up until the workflow moves it into the ledger."""
     known = _find_person(rec["phone"], rec["trade"])
     if known:
+        if rec.get("phone_confirmed") and not known.get("phone_confirmed"):
+            # They came back from their own number: confirm it.
+            if known in INBOX["signups"]:
+                known["phone_confirmed"] = True
+                known["uid_hash"] = known.get("uid_hash") or rec.get("uid_hash")
+                _save_inbox()
+            else:
+                _add_event("confirm_phone", known["ref"], rec["phone"])
         return known, False
     INBOX["signups"] = [s for s in INBOX["signups"] if s["ref"] != rec["ref"]] + [rec]
     _save_inbox()
@@ -1301,12 +1311,19 @@ def join_step(state, text, uid, source):
             state["own_phone"] = own
             return (f"Is +{own} the number customers should call?\n"
                     "Reply YES, or send the right number."), False
+        if source == "telegram":
+            return (SHARE_CONTACT + "Tap 'Share my number' below so customers can call you.\n"
+                    "(Or type it, for example 0772 123456. A shared number gets listed faster.)"), False
         return "Your phone number for customers?\n(for example: 0772 123456)", False
 
     if step == "phone":
         own = state.get("own_phone")
         if own and t.upper() in ("YES", "Y", "NDIYO", "YEAH"):
             phone, confirmed = own, True
+        elif t.startswith("CONTACT:"):
+            phone, confirmed = PV.ug_phone(t[8:]), True
+            if not phone:
+                return "That number is not Ugandan. Please type your Ugandan number.", False
         else:
             phone = PV.ug_phone(t)
             if not phone:
@@ -1332,16 +1349,25 @@ def join_step(state, text, uid, source):
         if err:
             return err, True
         rec, is_new = save_signup(rec)
-        if not is_new:
+        if not is_new and rec.get("phone_confirmed") and rec.get("status") == "pending":
+            return (f"Your number is confirmed. Your ref is {rec['ref']}.\n"
+                    f"Ask 2 customers to send VOUCH {rec['ref']} to Godena."), True
+        if not is_new and rec.get("status") != "rejected":
             return (f"You are already on Godena. Your ref is {rec['ref']}.\n"
                     f"Reply STILL {rec['ref']} to confirm you take jobs."), True
         if rec.get("status") == "rejected":
             return "Sorry, this sign-up was not accepted.", True
         return (
             f"✅ Thank you, {rec['name']}. Your ref is {rec['ref']}.\n\n"
-            "Next: a Godena checker will call you to confirm your trade and area.\n"
-            "After the check you show in search for "
-            f"'{state['trade']} {rec['area'].lower()}'.\n\n"
+            + ("Next: ask 2 customers you have worked for to send\n"
+               f"VOUCH {rec['ref']}\n"
+               "to Godena (WhatsApp, or t.me/GodenaBot on Telegram).\n"
+               "After 2 vouches you show in search for "
+               f"'{state['trade']} {rec['area'].lower()}'.\n\n"
+               if rec.get("phone_confirmed") else
+               "Next: please join again from your own WhatsApp number, or share your number "
+               "with the Telegram button, then ask 2 customers to send "
+               f"VOUCH {rec['ref']} to Godena.\n\n") +
             f"Every 3 months reply STILL {rec['ref']} to stay listed.\n"
             f"To leave, reply STOP {rec['ref']}."
         ), True
@@ -1367,7 +1393,7 @@ def provider_command(uid, text, source):
         return ("Waiting for a check (call them, confirm trade and area):\n\n"
                 + "\n".join(lines)
                 + "\n\nReply OK <ref> when checked, or NO <ref> <reason>.")
-    if not m or word not in ("still", "stop", "ok", "no"):
+    if not m or word not in ("still", "stop", "ok", "no", "vouch"):
         return None
     ref = m.group(0).upper()
     rec = _find_ref(ref)
@@ -1380,6 +1406,15 @@ def provider_command(uid, text, source):
         _add_event("check_ok" if word == "ok" else "check_no", ref, f"checker-{PV.uid_hash(uid)}", note)
         return (f"Noted: {ref} {'passed' if word == 'ok' else 'did not pass'} the check. "
                 "Search updates within about 2.5 hours.")
+    if word == "vouch":
+        voucher = (PV.ug_phone(uid) if source == "whatsapp" else None) or PV.uid_hash(uid)
+        if voucher in (rec.get("phone"), rec.get("uid_hash")):
+            return "You can't vouch for yourself. Ask 2 customers you worked for."
+        _add_event("vouch", ref, voucher)
+        name = rec.get("name") or ref
+        return (f"🙏 Thank you. Your vouch for {name} ({ref}) is saved.\n"
+                "Godena lists someone after 2 customers vouch.\n\n"
+                "After a job, you can also rate them: RATE 1-5")
     who = _who(uid, source, rec)
     if not who:
         return f"Please send this from the number or chat that joined as {ref}."
@@ -1650,8 +1685,16 @@ async def wa_webhook(request: Request):
 # ── TELEGRAM SENDER ───────────────────────────────────────────────
 def tg_send(chat_id, text):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = {"chat_id": chat_id, "text": text}
+    if SHARE_CONTACT in text:
+        payload["text"] = text.replace(SHARE_CONTACT, "")
+        payload["reply_markup"] = json.dumps({"keyboard": [[{"text": "Share my number",
+                                              "request_contact": True}]],
+                                              "one_time_keyboard": True, "resize_keyboard": True})
+    else:
+        payload["reply_markup"] = json.dumps({"remove_keyboard": True})
     try:
-        r = egress_post(url, json={"chat_id": chat_id, "text": text})
+        r = egress_post(url, json=payload)
         if r.status_code >= 400:
             print(f"TG send {r.status_code}: {r.text[:150]}")
     except Exception as e:
@@ -1664,6 +1707,10 @@ async def tg_webhook(request: Request):
         msg     = data.get("message", {})
         chat_id = msg.get("chat", {}).get("id")
         text    = msg.get("text", "")
+        contact = msg.get("contact") or {}
+        # Only a number the user shares for themselves counts as confirmed.
+        if contact.get("phone_number") and contact.get("user_id") == (msg.get("from") or {}).get("id"):
+            text = "CONTACT:" + contact["phone_number"]
         if chat_id and text:
             print(f"TG [{chat_id}]: {text}")
             tg_send(chat_id, handle(tg_state, tg_context, str(chat_id), text, "telegram"))
