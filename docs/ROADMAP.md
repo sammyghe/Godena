@@ -1,20 +1,20 @@
 # Godena — Roadmap
 
-Godena grows along a five-stage path. Each stage unlocks the next; we do not skip ahead.
+Godena grows along a four-stage path. Each stage unlocks the next; we do not skip ahead.
+
+**Godena never touches money.** It finds, checks, connects and steps back. No booking, payment, escrow or cut, at any stage. Price and payment stay between the person and the provider.
 
 ```
-Stage 1   Directory          ← we are here
+Stage 1   Directory          ← we are here (pilot: Kampala plumbers, then electricians)
 Stage 2   Smart matching
 Stage 3   Reputation network
-Stage 4   Transactions
-Stage 5   Ecosystem
+Stage 4   Ecosystem
 ```
 
 - **Stage 1 — Directory.** A searchable registry of agents and services, reachable over WhatsApp. Working today.
 - **Stage 2 — Smart matching.** Better understanding of messy, natural requests ("affordable lawyer for a land case near Ntinda"), not just keywords.
 - **Stage 3 — Reputation network.** Trust earned through real jobs and ratings becomes the primary ranking signal. This is the moat.
-- **Stage 4 — Transactions.** Optional booking, payment, and escrow on top of trusted connections — without becoming a forced middleman.
-- **Stage 5 — Ecosystem.** Federated city networks, agent-to-agent discovery, and an open standard others build on.
+- **Stage 4 — Ecosystem.** Federated city networks, agent-to-agent discovery, and an open standard others build on.
 
 ## The engine: add → check → rate
 

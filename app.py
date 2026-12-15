@@ -778,6 +778,10 @@ def search_agents(query, limit=3):
         pool = ([a for a in SNAPSHOT_AGENTS if a.get("slug") in cand]
                 if cand is not None else SNAPSHOT_AGENTS)
         agents = agents + [a for a in pool if a.get("slug") not in have]
+    # Checked local providers are a small list: always in the pool.
+    if PROVIDER_AGENTS:
+        have = {a.get("slug") for a in agents}
+        agents = agents + [a for a in PROVIDER_AGENTS if a.get("slug") not in have]
 
     results = []
     for agent in agents:
@@ -976,10 +980,11 @@ def main_menu():
         "Find anything — a service near you, or an AI agent.\n\n"
         "1 — Find an agent or service\n"
         "2 — Add your agent free\n"
-        "3 — Share Godena\n\n"
+        "3 — Share Godena\n"
+        "4 — I'm a plumber or electrician (join free)\n\n"
         "Or just type what you need:\n"
+        "  plumber ntinda\n"
         "  lawyer kampala\n"
-        "  visa london\n"
         "  logistics nairobi\n"
         "  china sourcing\n"
         "  hotel kigali"
@@ -1147,6 +1152,243 @@ def registration_step(state, text):
     return main_menu(), True
 
 
+
+# ── PROVIDERS: plumber + electrician sign-up and check loop ───────
+# Pilot Dec 2026: Kampala plumbers first, then electricians.
+# Rules live in providers.py (plain code). The ledger is data/providers.json
+# in the repo; the workflow .github/workflows/providers.yml pulls new
+# sign-ups from here, applies the checks and commits. This Space then
+# reloads the ledger, so only checked people ever show in search.
+import providers as PV
+
+PROVIDERS_RAW = os.environ.get(
+    "PROVIDERS_URL",
+    "https://raw.githubusercontent.com/sammyghe/Godena/main/data/providers.json")
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+PROVIDERS_PATH = os.path.join(_APP_DIR, "data", "providers.json")
+INBOX_PATH     = os.path.join(_APP_DIR, "data", "provider_inbox.json")
+# Phones or Telegram chat ids of people allowed to check providers (Space secret).
+CHECKERS = {c.strip() for c in os.environ.get("CHECKERS", "").split(",") if c.strip()}
+
+LEDGER = PV.empty_ledger()
+PROVIDER_AGENTS = []
+INBOX = {"signups": [], "events": []}
+
+def _load_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+def _save_inbox():
+    try:
+        os.makedirs(os.path.dirname(INBOX_PATH), exist_ok=True)
+        with open(INBOX_PATH, "w", encoding="utf-8") as f:
+            json.dump(INBOX, f)
+    except Exception as e:
+        print(f"inbox save error: {e}")
+
+def _use_ledger(ledger):
+    """Swap in a ledger and rebuild the searchable list of checked providers."""
+    global LEDGER, PROVIDER_AGENTS
+    LEDGER = ledger
+    agents = PV.listed_agents(ledger)
+    for i, a in enumerate(agents):
+        a["id"] = -(1_000_000 + i)       # never collide with snapshot ids
+    PROVIDER_AGENTS = agents
+    # Drop inbox items the ledger already holds.
+    refs = {r["ref"] for r in ledger.get("providers", [])}
+    seen = set(ledger.get("events_seen", []))
+    INBOX["signups"] = [s for s in INBOX["signups"] if s["ref"] not in refs]
+    INBOX["events"]  = [e for e in INBOX["events"] if e["id"] not in seen]
+    _save_inbox()
+
+INBOX.update(_load_json(INBOX_PATH, {"signups": [], "events": []}))
+_use_ledger(_load_json(PROVIDERS_PATH, PV.empty_ledger()))
+print(f"Providers: {len(PROVIDER_AGENTS)} listed, {len(INBOX['signups'])} sign-ups waiting")
+
+def refresh_providers_loop():
+    """Every 30 minutes, reload the ledger the workflow committed."""
+    while True:
+        time.sleep(1800)
+        try:
+            r = egress_get(PROVIDERS_RAW)
+            if r.status_code == 200:
+                led = r.json()
+                if isinstance(led, dict) and "providers" in led:
+                    _use_ledger(led)
+                    print(f"Providers refreshed: {len(PROVIDER_AGENTS)} listed")
+        except Exception as e:
+            print(f"providers refresh error: {e}")
+
+def _find_ref(ref):
+    ref = ref.upper()
+    for r in LEDGER.get("providers", []):
+        if r["ref"] == ref:
+            return r
+    for s in INBOX["signups"]:
+        if s["ref"] == ref:
+            return s
+    return None
+
+def _who(uid, source, rec):
+    """The identity STILL/STOP must match: the chat that joined, or the sender's WhatsApp number."""
+    phone = PV.ug_phone(uid) if source == "whatsapp" else None
+    for cand in (PV.uid_hash(uid), phone):
+        if cand and cand in (rec.get("phone"), rec.get("uid_hash")):
+            return cand
+    return None
+
+def _add_event(kind, ref, by, note=""):
+    e = PV.event(kind, ref, by, note=note)
+    if e["id"] not in {x["id"] for x in INBOX["events"]}:
+        INBOX["events"].append(e)
+        _save_inbox()
+    return e
+
+def _find_person(phone, trade):
+    for r in list(LEDGER.get("providers", [])) + INBOX["signups"]:
+        if r.get("phone") == phone and r.get("trade") == trade:
+            return r
+    return None
+
+def save_signup(rec):
+    """Keep a new sign-up until the workflow moves it into the ledger."""
+    known = _find_person(rec["phone"], rec["trade"])
+    if known:
+        return known, False
+    INBOX["signups"] = [s for s in INBOX["signups"] if s["ref"] != rec["ref"]] + [rec]
+    _save_inbox()
+    return rec, True
+
+def join_menu():
+    return (
+        "🔧 Join Godena free: plumbers and electricians in Kampala\n\n"
+        "People ask Godena (and AI apps like Claude) for a plumber near them.\n"
+        "Checked plumbers and electricians get their WhatsApp shown.\n"
+        "Free to join. Godena never takes money or a cut.\n\n"
+        "What is your trade?\n"
+        "1 — Plumber\n"
+        "2 — Electrician"
+    )
+
+def join_step(state, text, uid, source):
+    step = state.get("step", "trade")
+    t = text.strip()
+    if t.lower() in ("cancel", "stop", "menu"):
+        return "Cancelled.\n\n" + main_menu(), True
+
+    if step == "trade":
+        trade = PV.TRADE_WORDS.get(t.lower())
+        if trade not in PV.TRADES:
+            return join_menu(), False
+        state.update({"trade": trade, "step": "name"})
+        return "Your name or business name?\n(for example: Okello Plumbing Works)", False
+
+    if step == "name":
+        if len(PV.clean_name(t)) < 2:
+            return "Please send your name or business name.", False
+        state.update({"name": PV.clean_name(t), "step": "area"})
+        return "Which area of Kampala do you work in?\n(for example: Ntinda, Makindye, Kawempe)", False
+
+    if step == "area":
+        if len(PV.clean_area(t)) < 2:
+            return "Please send your area, for example Ntinda.", False
+        state.update({"area": PV.clean_area(t), "step": "phone"})
+        own = PV.ug_phone(uid) if source == "whatsapp" else None
+        if own:
+            state["own_phone"] = own
+            return (f"Is +{own} the number customers should call?\n"
+                    "Reply YES, or send the right number."), False
+        return "Your phone number for customers?\n(for example: 0772 123456)", False
+
+    if step == "phone":
+        own = state.get("own_phone")
+        if own and t.upper() in ("YES", "Y", "NDIYO", "YEAH"):
+            phone, confirmed = own, True
+        else:
+            phone = PV.ug_phone(t)
+            if not phone:
+                return "Please send a Ugandan number, for example 0772 123456.", False
+            confirmed = bool(own and phone == own)
+        state.update({"phone": phone, "phone_confirmed": confirmed, "step": "confirm"})
+        label = PV.TRADES[state["trade"]]["label"]
+        return (
+            f"Please check:\n\n"
+            f"Trade: {label}\n"
+            f"Name:  {state['name']}\n"
+            f"Area:  {state['area']}, Kampala\n"
+            f"Phone: +{phone}\n\n"
+            f"{PV.CONSENT}\n\n"
+            "Reply YES to join, or NO to cancel."
+        ), False
+
+    if step == "confirm":
+        if t.upper() not in ("YES", "Y", "NDIYO"):
+            return "Cancelled.\n\n" + main_menu(), True
+        rec, err = PV.new_signup(state["trade"], state["name"], state["area"],
+                                 state["phone"], source, state.get("phone_confirmed"), uid=uid)
+        if err:
+            return err, True
+        rec, is_new = save_signup(rec)
+        if not is_new:
+            return (f"You are already on Godena. Your ref is {rec['ref']}.\n"
+                    f"Reply STILL {rec['ref']} to confirm you take jobs."), True
+        if rec.get("status") == "rejected":
+            return "Sorry, this sign-up was not accepted.", True
+        return (
+            f"✅ Thank you, {rec['name']}. Your ref is {rec['ref']}.\n\n"
+            "Next: a Godena checker will call you to confirm your trade and area.\n"
+            "After the check you show in search for "
+            f"'{state['trade']} {rec['area'].lower()}'.\n\n"
+            f"Every 3 months reply STILL {rec['ref']} to stay listed.\n"
+            f"To leave, reply STOP {rec['ref']}."
+        ), True
+    return main_menu(), True
+
+_REF_RE = re.compile(r"\bG-[0-9A-F]{6}\b", re.I)
+
+def provider_command(uid, text, source):
+    """STILL / STOP for providers; OK / NO / PENDING for checkers. None if not ours."""
+    t = text.strip()
+    tl = t.lower()
+    m = _REF_RE.search(t)
+    word = tl.split()[0] if tl.split() else ""
+    is_checker = uid in CHECKERS or (PV.ug_phone(uid) or "") in CHECKERS
+
+    if word == "pending" and is_checker:
+        waiting = [r for r in LEDGER.get("providers", []) if r["status"] in ("pending", "flagged")]
+        waiting += INBOX["signups"]
+        if not waiting:
+            return "No one is waiting for a check."
+        lines = [f"{r['ref']} · {PV.TRADES[r['trade']]['label']} · {r['name']} · "
+                 f"{r['area']} · +{r['phone']}" for r in waiting[:15] if r.get("phone")]
+        return ("Waiting for a check (call them, confirm trade and area):\n\n"
+                + "\n".join(lines)
+                + "\n\nReply OK <ref> when checked, or NO <ref> <reason>.")
+    if not m or word not in ("still", "stop", "ok", "no"):
+        return None
+    ref = m.group(0).upper()
+    rec = _find_ref(ref)
+    if not rec:
+        return f"No one on Godena has the ref {ref}."
+    if word in ("ok", "no"):
+        if not is_checker:
+            return "Only Godena checkers can do that."
+        note = _REF_RE.sub("", t[len(word):]).strip()[:120]
+        _add_event("check_ok" if word == "ok" else "check_no", ref, f"checker-{PV.uid_hash(uid)}", note)
+        return (f"Noted: {ref} {'passed' if word == 'ok' else 'did not pass'} the check. "
+                "Search updates within about 2.5 hours.")
+    who = _who(uid, source, rec)
+    if not who:
+        return f"Please send this from the number or chat that joined as {ref}."
+    if word == "still":
+        _add_event("still", ref, who)
+        return f"👍 Thanks. {ref} stays listed for another 3 months."
+    _add_event("stop", ref, who)
+    return f"Done. {ref} will be removed from Godena within about 2.5 hours."
+
 # ── RATING FLYWHEEL ───────────────────────────────────────────────
 # Search → connect → RATE → reputation moves → better ranking.
 # Without this loop the reputation engine only ever sees seed points.
@@ -1190,7 +1432,8 @@ def record_rating(uid, rating, slug):
         if is_burst_rating(uid):
             return "⏳ Too many ratings too fast — try again in a few minutes."
         # Confirm the agent exists in the live index (snapshot or DB)
-        agent = next((a for a in SNAPSHOT_AGENTS if a.get("slug") == slug), None)
+        agent = next((a for a in PROVIDER_AGENTS if a.get("slug") == slug), None) \
+            or next((a for a in SNAPSHOT_AGENTS if a.get("slug") == slug), None)
         if agent is None and USE_DB:
             try:
                 res = sb.table("agents").select("name").eq("slug", slug).execute()
@@ -1242,6 +1485,14 @@ def handle(state_d, ctx_d, uid, text, source):
     t  = text.strip()
     tl = t.lower().strip()
 
+    # Active join flow (plumbers / electricians)
+    if uid in state_d and state_d[uid].get("flow") == "join":
+        reply, done = join_step(state_d[uid], t, uid, source)
+        if done:
+            del state_d[uid]
+            ctx_d[uid] = "menu"
+        return reply
+
     # Active registration flow takes priority
     if uid in state_d:
         reply, done = registration_step(state_d[uid], t)
@@ -1254,6 +1505,18 @@ def handle(state_d, ctx_d, uid, text, source):
     if tl in GREETINGS:
         ctx_d[uid] = "menu"
         return main_menu()
+
+    # Provider commands: STILL / STOP <ref>, checker OK / NO <ref>, PENDING
+    pc = provider_command(uid, t, source)
+    if pc:
+        return pc
+
+    # 4 → plumbers and electricians join
+    if tl in ("4", "join", "plumber", "electrician", "fundi", "i am a plumber",
+              "i'm a plumber", "im a plumber", "i am an electrician", "i'm an electrician"):
+        state_d[uid] = {"flow": "join", "step": "trade"}
+        ctx_d[uid]   = "joining"
+        return join_menu()
 
     # 1 → search
     if tl in ("1", "find", "search", "tafuta", "chercher", "buscar", "search again"):
@@ -1489,6 +1752,85 @@ async def api_claim(request: Request):
     except Exception as e:
         return {"error": str(e)}
 
+
+# ── PROVIDERS API ─────────────────────────────────────────────────
+_JOIN_HITS = {}   # ip -> recent sign-up times (5 an hour)
+
+@app.post("/api/join")
+async def api_join(request: Request):
+    """A plumber or electrician in Kampala joins. Lands as pending until checked.
+    Body: {"trade": "plumber"|"electrician", "name", "area", "phone", "consent": true}"""
+    ip = (request.client.host if request.client else "?")
+    now = time.time()
+    hits = [t for t in _JOIN_HITS.get(ip, []) if now - t < 3600]
+    if len(hits) >= 5:
+        return {"error": "too many sign-ups from here, try again later"}
+    _JOIN_HITS[ip] = hits + [now]
+    data = await request.json()
+    if data.get("consent") is not True:
+        return {"error": "consent required", "consent_text": PV.CONSENT}
+    rec, err = PV.new_signup(data.get("trade"), data.get("name"), data.get("area"),
+                             data.get("phone"), data.get("source", "api"), False)
+    if err:
+        return {"error": err}
+    rec, is_new = save_signup(rec)
+    if rec.get("status") == "rejected":
+        return {"error": "not accepted"}
+    return {
+        "status": "pending" if is_new else rec.get("status", "pending"),
+        "ref": rec["ref"],
+        "next": "A Godena checker calls to confirm trade and area. Only checked people show in search.",
+        "stay_listed": f"Every 90 days send STILL {rec['ref']} to the Godena bot.",
+    }
+
+@app.get("/api/providers")
+async def api_providers():
+    """Public view: counts by status and the checked providers people can find."""
+    return {
+        "pilot": "Kampala plumbers first, then electricians",
+        "updated": LEDGER.get("updated"),
+        "counts": LEDGER.get("counts", {}),
+        "waiting_for_sync": len(INBOX["signups"]),
+        "listed": [{k: a[k] for k in ("name", "slug", "trade_label", "neighborhood",
+                                      "whatsapp", "last_verified")} for a in PROVIDER_AGENTS],
+        "never_touches_money": True,
+    }
+
+_HF_OK = {}   # token hash -> expiry
+
+def _owner_token_ok(auth):
+    """The sync workflow proves it is the Space owner with the HF token it already has."""
+    tok = (auth or "").replace("Bearer ", "").strip()
+    if not tok:
+        return False
+    import hashlib
+    h = hashlib.sha256(tok.encode()).hexdigest()
+    if _HF_OK.get(h, 0) > time.time():
+        return True
+    try:
+        r = httpx.get("https://huggingface.co/api/whoami-v2",
+                      headers={"Authorization": f"Bearer {tok}"}, timeout=10)
+        owner = os.environ.get("SPACE_AUTHOR_NAME", "sammygh")
+        if r.status_code == 200 and r.json().get("name") == owner:
+            _HF_OK[h] = time.time() + 600
+            return True
+    except Exception as e:
+        print(f"owner check error: {e}")
+    return False
+
+@app.get("/api/providers/export")
+async def api_providers_export(request: Request):
+    """For the sync workflow only: new sign-ups, events and provider ratings."""
+    import asyncio
+    if not await asyncio.to_thread(_owner_token_ok, request.headers.get("authorization")):
+        return {"error": "owner only"}
+    slugs = {PV.slug_for(r) for r in LEDGER.get("providers", []) if r.get("name")}
+    return {
+        "signups": INBOX["signups"],
+        "events":  INBOX["events"],
+        "ratings": {k: v for k, v in RATINGS.items() if k in slugs},
+    }
+
 @app.post("/api/rate")
 async def api_rate(request: Request):
     """Human rates an agent. Anti-gaming applied."""
@@ -1693,6 +2035,8 @@ async def health():
         "endorse":  "POST /api/endorse",
         "complete": "POST /api/complete",
         "gaps":     "GET /api/gaps",
+        "join":     "POST /api/join (Kampala plumbers and electricians)",
+        "providers":"GET /api/providers",
         "telegram": "@GodenaBot",
         "website":  "https://sammyghe.github.io/Godena/",
         "github":   "github.com/sammyghe/Godena",
@@ -2127,6 +2471,7 @@ async def startup():
     t.start()
     print("Background updater started — hourly badge refresh")
     threading.Thread(target=autoconnect_channels, daemon=True).start()
+    threading.Thread(target=refresh_providers_loop, daemon=True).start()
 
 
 # ── SELF-CONNECTING CHANNELS ──────────────────────────────────────

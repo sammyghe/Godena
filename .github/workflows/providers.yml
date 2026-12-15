@@ -1,0 +1,43 @@
+name: Providers sync and check
+
+# Kampala plumbers and electricians: pulls new sign-ups from the Space,
+# applies the check rules (providers.py) and commits data/providers.json.
+# No AI, no database. The Space reloads the ledger from GitHub every 30 min.
+
+on:
+  schedule:
+    - cron: "23 */2 * * *"     # every 2 hours
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: providers
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pull, merge and check
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python -u seeders/sync_providers.py
+
+      - name: Commit if anything changed
+        run: |
+          git config user.name  "godena-providers"
+          git config user.email "actions@github.com"
+          if git diff --quiet; then echo "nothing changed"; exit 0; fi
+          C=$(python -c "import json;print(json.load(open('data/providers.json'))['counts'])")
+          git add data/providers.json
+          git commit -m "providers: ${C}"
+          git push

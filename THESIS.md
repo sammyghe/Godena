@@ -16,7 +16,7 @@ That is the stack of maybe a billion people. The next three billion have a diffe
 
 > **WhatsApp · a phone number · mobile money**
 
-The entire industry is racing to make agents *smarter*. Almost nobody is building the rail that lets them **reach**, be **trusted by**, or be **paid by** most of humanity. Capability is compounding fast; distribution to the majority of the planet is not moving at all.
+The entire industry is racing to make agents *smarter*. Almost nobody is building the rail that lets them **find**, be **trusted by**, and **reach** most of humanity. Capability is compounding fast; distribution to the majority of the planet is not moving at all.
 
 That gap is not a market segment. It is a missing layer in the stack.
 
@@ -26,9 +26,9 @@ Ask a person in Kampala to use an AI agent today and you hit three walls in orde
 
 1. **They can't find it.** Agent directories are web apps aimed at developers. In WhatsApp — where a billion people already live — there is no search at all. Not for agents, not for services, not for anything.
 2. **They can't trust it.** A listing is not trust. Trust in these markets is social: *do you know a guy?* Nothing digital carries that signal, so people fall back on group chats and word of mouth, which don't scale and can't be queried.
-3. **They can't pay it.** Every agentic-payment rail shipped in 2026 — Stripe's MCP server, Coinbase's x402, AP2, even Paystack's — is card- or crypto-first. An AI agent literally cannot pay a Nairobi mechanic who takes M-Pesa.
+3. **They can't reach it.** Even when a good plumber exists, an AI app has no way to hand the person over to them on the channel they actually use.
 
-Find, trust, pay. Three walls, one missing rail.
+Find, trust, reach. Three walls, one missing rail. Godena never touches money: price and payment stay between the person and the provider.
 
 ## Why "AI agents" and "a Kampala pharmacy" are the same thing
 
@@ -59,7 +59,7 @@ Three layers. Two are live today.
 |---|---|---|
 | **Find** | Search 8,300+ AI agents and real services in one index, ranked by relevance | **Live** — web, API, MCP |
 | **Trust** | Reputation earned through real interactions and ratings, not self-declaration | **Built**, accumulating |
-| **Reach + Pay** | WhatsApp access + mobile-money payment intent | **The missing, defensible piece** |
+| **Reach** | A handoff to a checked person on WhatsApp or Telegram. No booking, payment or cut | **The missing, defensible piece** (pilot: Kampala plumbers) |
 
 It runs git-native: the registry is an open, versioned file in the repository. No database to pause, no server to bill, no company to trust. Search cannot be taken offline by an infrastructure failure, and the data is as open as the code.
 
@@ -71,7 +71,7 @@ Godena is being built to run in both directions, and this is the part that makes
 
 **Outbound — agents to the real world.** Any AI agent — Claude, ChatGPT, an autonomous system — that needs to *do something real* in an emerging market calls Godena. Ask a frontier model today to "find a verified water supplier in Kampala and contact them" and it cannot. Godena is the tool that makes that possible.
 
-This is the Paystack pattern. Paystack didn't chase app downloads; it put payments *inside* the models via an MCP server. Godena does the same for finding and trusting real-world capacity.
+Paystack didn't chase app downloads; it put its rail *inside* the models via an MCP server. Godena does the same for finding and trusting real-world capacity, and stops at the handoff.
 
 ## Why this is defensible
 
